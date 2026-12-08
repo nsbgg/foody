@@ -60,6 +60,7 @@ import { RecipeLibrary } from "./components/RecipeLibrary.tsx";
 import { RecipeLibraryTools } from "./components/RecipeLibraryTools.tsx";
 import { SiteFooter } from "./components/SiteFooter.tsx";
 import { UpdatesPage } from "./components/UpdatesPage.tsx";
+import { LaunchScreen } from "./components/LaunchScreen.tsx";
 import { RecipeLibraryExport } from "./components/RecipeLibraryExport.tsx";
 import { Dialog } from "./components/Dialog.tsx";
 import { Editor } from "./components/Editor.tsx";
@@ -104,7 +105,12 @@ function App() {
       observer.disconnect();
       document.documentElement.style.removeProperty("--app-header-height");
     };
-  }, [account.loaded, account.user?.id, account.activeHouseholdId]);
+  }, [
+    account.loaded,
+    account.user?.id,
+    account.activeHouseholdId,
+    state.loaded,
+  ]);
   useEffect(() => {
     document.title = `${view === "week" ? "Wochenplan" : view === "recipes" ? "Gerichte" : "Einkaufsliste"} · Foody`;
   }, [view]);
@@ -550,6 +556,7 @@ function App() {
     );
   }
   if (!account.loaded || !account.user) return <AuthGate />;
+  if (account.activeHouseholdId && !state.loaded) return <LaunchScreen />;
   if (!account.activeHouseholdId)
     return (
       <AccountShell>

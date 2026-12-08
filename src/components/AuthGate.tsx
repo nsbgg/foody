@@ -9,6 +9,7 @@ import {
 } from "../account.ts";
 import { ThemeToggle } from "./ThemeToggle.tsx";
 import { SiteFooter } from "./SiteFooter.tsx";
+import { LaunchScreen } from "./LaunchScreen.tsx";
 
 export function passkeysAvailable() {
   return (
@@ -75,15 +76,7 @@ export function AuthGate() {
         : loginAccount(credentials),
     );
   }
-  if (!account.loaded)
-    return (
-      <AccountShell>
-        <div className="auth-loading" role="status">
-          <LoaderCircle className="account-spinner" size={22} />
-          <p>Dein Account wird geladen …</p>
-        </div>
-      </AccountShell>
-    );
+  if (!account.loaded) return <LaunchScreen />;
   return (
     <AccountShell>
       <div className="auth-layout">

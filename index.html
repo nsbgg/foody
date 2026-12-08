@@ -3,7 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#00b74c" />
+    <meta name="theme-color" content="#101a15" />
+    <style>
+      .app-launch {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: grid;
+        place-items: center;
+        margin: 0;
+        padding: 0;
+        max-width: none;
+        background: #101a15;
+      }
+      .app-launch img {
+        display: block;
+        width: min(60vw, 280px);
+        height: auto;
+      }
+    </style>
+    <link
+      rel="preload"
+      href="/foody_green.svg"
+      as="image"
+      type="image/svg+xml"
+    />
     <script>
       // Apply the theme before the first paint, including on offline launches.
       (() => {
@@ -25,12 +49,43 @@
       name="description"
       content="Dein Wochenplan, deine Rezepte und ein Kochmodus für jeden Schritt."
     />
-    <link rel="icon" href="/foody_small.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Foody" />
+    <meta property="og:title" content="Foody · Gemeinsam gut essen" />
+    <meta
+      property="og:description"
+      content="Dein Wochenplan, deine Rezepte und ein Kochmodus für jeden Schritt."
+    />
+    <meta property="og:url" content="/" />
+    <meta property="og:image" content="/foody-share.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Foody-App-Symbol auf dunklem Hintergrund"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Foody · Gemeinsam gut essen" />
+    <meta
+      name="twitter:description"
+      content="Dein Wochenplan, deine Rezepte und ein Kochmodus für jeden Schritt."
+    />
+    <meta name="twitter:image" content="/foody-share.png" />
+    <meta
+      name="twitter:image:alt"
+      content="Foody-App-Symbol auf dunklem Hintergrund"
+    />
+    <link rel="icon" href="/foody_app.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Foody · Gemeinsam gut essen</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="app-launch" aria-label="Foody wird geladen" aria-busy="true">
+        <img src="/foody_green.svg" alt="Foody" width="280" height="140" />
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

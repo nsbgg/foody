@@ -92,6 +92,14 @@ Haushaltsdaten sind nur für angemeldete Mitglieder erreichbar. Passwörter werd
 
 Die Datenbankdatei einschließlich aktiver WAL-Dateien gehört auf ein dauerhaftes Volume. Für konsistente Sicherungen den Server kurz beenden und den gesamten Datenordner kopieren. Browserdaten und ausstehende Offline-Änderungen gehen beim Löschen des Browserprofils verloren; vorher synchronisieren.
 
+## App-Symbol, Linkvorschau und PWA-Start
+
+`public/foody_app.svg` ist die Quelle des Favicons und der PWA-Icons. `node scripts/icons.mjs` erzeugt daraus die PNG-Fallbacks (192/512 Pixel), ein Maskable-Icon, das Apple-Touch-Icon und die Linkvorschau `foody-share.png`. Standardmäßig wird das installierte Edge verwendet; für Chromium kann `PLAYWRIGHT_BROWSER=chromium` gesetzt werden. Das mitgelieferte Original `foody_app.png` wird dafür nicht benötigt oder überschrieben.
+
+Open-Graph- und Twitter-Metadaten stehen bereits im ausgelieferten HTML. Der Produktionsserver setzt absolute Bildadressen mit `APP_ORIGIN`; ohne diese Konfiguration wird die geprüfte Request-Origin verwendet. Hinter einem HTTPS-Reverse-Proxy muss `APP_ORIGIN` auf die öffentliche HTTPS-Origin zeigen. Query-Parameter, URL-Fragmente und private Rezeptdaten gelangen nicht in diese Metadaten. Vorschaudienste benötigen eine von außen erreichbare Website und können alte Bilder zwischenspeichern.
+
+Die App-eigene Ladeansicht zeigt vor JavaScript sowie beim Einlesen von Account und Rezeptsammlung ausschließlich `foody_green.svg` auf `#101a15`. Logo und Icons sind im Offline-Cache enthalten. Der vorgeschaltete native PWA-Splashscreen wird vom Browser/Betriebssystem aus Manifestname, Hintergrund und App-Icon erzeugt; ein separates Logo lässt sich dort nicht überall erzwingen. Manifest-ID, Startadresse und Scope bleiben unverändert. Bestehende Installationen und Linkvorschau-Caches übernehmen neue Icons gegebenenfalls erst nach einer Aktualisierung.
+
 ## Prüfen
 
 ```sh

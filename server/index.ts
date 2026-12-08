@@ -1,5 +1,5 @@
 import express from "express";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { operationSchema, type Operation } from "../shared/domain.ts";
@@ -8,6 +8,7 @@ import { Store } from "./store.ts";
 import { ImportError } from "./importer.ts";
 import { importRecipe } from "./recipe-import.ts";
 import { installRecipeExportImages } from "./recipe-export-images.ts";
+import { socialMetadataHtml } from "./app-html.ts";
 import { allowedHosts, trustedHost, trustedApiRequest } from "./origin.ts";
 import { AccountService } from "./accounts.ts";
 import { HouseholdService, HouseholdError } from "./households.ts";
@@ -248,13 +249,27 @@ app.post("/api/import", async (req, res) => {
     imports--;
   }
 });
-app.use(express.static(resolve("dist")));
+const sendAppHtml: express.RequestHandler = (req, res) => {
+  const origin =
+    process.env.APP_ORIGIN || `${req.protocol}://${req.get("host")}`;
+  res
+    .type("html")
+    .send(
+      socialMetadataHtml(
+        readFileSync(resolve("dist/index.html"), "utf8"),
+        origin,
+        req.path,
+      ),
+    );
+};
+app.get(["/", "/index.html", "/share", "/neuigkeiten"], sendAppHtml);
+app.use(express.static(resolve("dist"), { index: false }));
 app.get("/{*path}", (req, res) => {
   if (req.path.startsWith("/api/")) {
     res.status(404).json({ error: "Nicht gefunden." });
     return;
   }
-  res.sendFile(resolve("dist/index.html"));
+  sendAppHtml(req, res, () => {});
 });
 app.use(
   (

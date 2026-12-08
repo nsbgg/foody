@@ -39,7 +39,7 @@ test("Foody branding reaches navigation titles and the installable manifest with
   ).toHaveAttribute("src", "/foody_green.svg");
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
     "href",
-    "/foody_small.svg",
+    "/foody_app.svg",
   );
   await expect(page).toHaveTitle("Wochenplan · Foody");
   await page.getByRole("button", { name: "Gerichte", exact: true }).click();
@@ -54,7 +54,7 @@ test("Foody branding reaches navigation titles and the installable manifest with
   expect(manifest.name).toBe("Foody – Gemeinsam gut essen");
   expect(manifest.short_name).toBe("Foody");
   expect(manifest.icons).toContainEqual({
-    src: "/foody_small.svg",
+    src: "/foody_app.svg",
     sizes: "any",
     type: "image/svg+xml",
     purpose: "any",
@@ -62,4 +62,6 @@ test("Foody branding reaches navigation titles and the installable manifest with
   expect(manifest.start_url).toBe("/");
   expect(manifest.scope).toBe("/");
   expect(manifest.id ?? manifest.start_url).toBe("/");
+  expect(manifest.background_color).toBe("#101a15");
+  expect(manifest.theme_color).toBe("#101a15");
 });

@@ -8,6 +8,29 @@ export type ProductUpdate = {
 
 export const productUpdates: ProductUpdate[] = [
   {
+    id: "2026-12-08-app-symbol-und-start",
+    date: "2026-12-08",
+    title: "Foody beim Teilen und Starten erkennen",
+    description:
+      "Ein gemeinsames App-Symbol für installierte Apps und Linkvorschauen – und ein ruhiger, dunkler Start.",
+    sections: [
+      {
+        title: "App-Symbol und Linkvorschau",
+        items: [
+          "Das neue Foody-App-Symbol erscheint als PWA-Icon und als Vorschaubild geteilter Links. Für Plattformen ohne SVG-Unterstützung stehen passende PNG-Versionen bereit.",
+          "Die Linkvorschau zeigt Foody als Marke. Private Rezeptinhalte und Freigabegeheimnisse werden darin nicht angezeigt.",
+        ],
+      },
+      {
+        title: "Dunkler Ladebildschirm",
+        items: [
+          "Während Foody startet, siehst du nur das grüne Foody-Logo auf dunklem Hintergrund. Sobald deine Küche bereit ist, öffnet sich die gewohnte Ansicht in deinem gewählten Farbschema.",
+          "Der Browser oder das Betriebssystem kann davor einen eigenen Startbildschirm mit dem App-Symbol anzeigen.",
+        ],
+      },
+    ],
+  },
+  {
     id: "2026-12-08-rezeptsammlung",
     date: "2026-12-08",
     title: "Rezepte leichter finden, teilen und mitnehmen",

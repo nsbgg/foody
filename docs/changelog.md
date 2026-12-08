@@ -2,6 +2,13 @@
 
 ## 8. Dezember 2026
 
+### App-Symbol, Linkvorschau und dunkler Start
+
+- Das bereitgestellte `foody_app.svg` dient als Favicon und PWA-Icon. Deterministisch erzeugte PNGs ergänzen Browser-/Plattformunterstützung, Maskable- und Apple-Touch-Icons sowie die 1200×630-Linkvorschau.
+- Open Graph und Twitter erhalten bereits im initialen HTML ein generisches Foody-Vorschaubild. Absolute Produktionsadressen berücksichtigen `APP_ORIGIN`; Freigabegeheimnisse, Query-Parameter und private Rezeptdaten werden nicht als Metadaten veröffentlicht.
+- Die App-eigene Ladeansicht ist von der ersten HTML-Ausgabe bis zur Bereitschaft von Account und Sammlung dunkel und zeigt ausschließlich `foody_green.svg`. Offline-Starts verwenden dieselben gecachten Markenassets.
+- Native Startbildschirme installierter PWAs bleiben browser-/betriebssystemabhängig und können das App-Icon und den App-Namen anzeigen. Der Manifest-Hintergrund ist dunkel; die bestehende Installationsidentität bleibt erhalten.
+
 Dieser Stand bündelt die Änderungen an Rezeptsammlung, Import, Teilen und Dateiexport. Die öffentliche Website-Seite **`/neuigkeiten`** ist über **Neuigkeiten** auch aus App, Anmeldung und Freigabeansicht erreichbar. Die Hinweise beschreiben Funktionen, keine formale Release-Freigabe. Tatsächliche Prüfungen und offene Freigabeziele stehen unter [Release-Gates](./release-gates.md).
 
 ### Import mit Bildern und Dateien
