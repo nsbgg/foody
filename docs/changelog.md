@@ -4,7 +4,7 @@
 
 ### App-Symbol, Linkvorschau und dunkler Start
 
-- Das bereitgestellte `foody_app.svg` dient als Favicon und PWA-Icon. Deterministisch erzeugte PNGs ergänzen Browser-/Plattformunterstützung, Maskable- und Apple-Touch-Icons sowie die 1200×630-Linkvorschau.
+- Das bereitgestellte `foody_app.svg` dient als PWA-Icon und Quelle der Linkvorschau. Das Browser-Favicon bleibt das bisherige `foody_small.svg`. Deterministisch erzeugte PNGs ergänzen Browser-/Plattformunterstützung, Maskable- und Apple-Touch-Icons sowie die 1200×630-Linkvorschau.
 - Open Graph und Twitter erhalten bereits im initialen HTML ein generisches Foody-Vorschaubild. Absolute Produktionsadressen berücksichtigen `APP_ORIGIN`; Freigabegeheimnisse, Query-Parameter und private Rezeptdaten werden nicht als Metadaten veröffentlicht.
 - Die App-eigene Ladeansicht ist von der ersten HTML-Ausgabe bis zur Bereitschaft von Account und Sammlung dunkel und zeigt ausschließlich `foody_green.svg`. Offline-Starts verwenden dieselben gecachten Markenassets.
 - Native Startbildschirme installierter PWAs bleiben browser-/betriebssystemabhängig und können das App-Icon und den App-Namen anzeigen. Der Manifest-Hintergrund ist dunkel; die bestehende Installationsidentität bleibt erhalten.

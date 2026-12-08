@@ -39,7 +39,7 @@ test("Foody branding reaches navigation titles and the installable manifest with
   ).toHaveAttribute("src", "/foody_green.svg");
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute(
     "href",
-    "/foody_app.svg",
+    "/foody_small.svg",
   );
   await expect(page).toHaveTitle("Wochenplan · Foody");
   await page.getByRole("button", { name: "Gerichte", exact: true }).click();
