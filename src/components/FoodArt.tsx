@@ -29,7 +29,12 @@ export function FoodArt({
       />
     );
   return (
-    <svg className="food-art" viewBox="0 0 240 144" aria-hidden="true">
+    <svg
+      className="food-art"
+      viewBox="0 0 240 144"
+      preserveAspectRatio="xMidYMid slice"
+      aria-hidden="true"
+    >
       <rect
         width="240"
         height="144"

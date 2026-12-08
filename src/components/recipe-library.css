@@ -1,0 +1,155 @@
+.recipe-library,
+.recipes-main > .page-heading {
+  padding-inline-end: 64px;
+}
+.recipe-alphabet-hint {
+  color: var(--muted);
+  font-size: 13px;
+  margin-block: -6px 20px;
+}
+.recipe-alphabet {
+  position: fixed;
+  z-index: 20;
+  inset-block-start: calc(var(--app-header-height, 84px) + 16px);
+  inset-inline-end: max(
+    16px,
+    calc((100% - var(--app-width)) / 2 + var(--page-gutter))
+  );
+  inline-size: 44px;
+}
+.recipe-alphabet-track {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-around;
+  block-size: min(594px, calc(100dvh - var(--app-header-height, 84px) - 32px));
+  min-block-size: 135px;
+  border-inline-start: 1px solid var(--line);
+  background: var(--canvas);
+  border-radius: 22px;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.recipe-alphabet-track:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 3px;
+}
+.recipe-alphabet[data-mode="alphabet"] .recipe-alphabet-track,
+.recipe-alphabet[data-mode="fine"] .recipe-alphabet-track {
+  cursor: grabbing;
+}
+.recipe-alphabet-track > span {
+  display: grid;
+  place-items: center;
+  flex: 1 1 0;
+  inline-size: 30px;
+  min-block-size: 0;
+  color: var(--muted);
+  opacity: 0.45;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 500;
+}
+.recipe-alphabet-track > .is-available {
+  color: var(--green);
+  opacity: 1;
+  font-weight: 600;
+}
+.recipe-alphabet-track > .is-active {
+  color: var(--surface);
+  background: var(--green);
+  border-radius: 5px;
+  opacity: 1;
+}
+.recipe-alphabet-preview {
+  position: absolute;
+  inset-inline-end: calc(100% + 12px);
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  inline-size: min(300px, calc(100dvw - 88px));
+  padding: 18px;
+  border: 1px solid var(--control-line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(3 35 17 / 0.12);
+  pointer-events: auto;
+}
+/* Bridge the gap so magnified users can move from the rail into the preview. */
+.recipe-alphabet-preview::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 100%;
+  inline-size: 14px;
+}
+.recipe-alphabet-preview-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block-end: 12px;
+}
+.recipe-alphabet-preview-heading strong {
+  font-size: 36px;
+  line-height: 1;
+  color: var(--green);
+  font-weight: 600;
+}
+.recipe-alphabet-preview-heading span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.recipe-alphabet-preview ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-block-size: max(
+    44px,
+    calc(100dvh - var(--app-header-height, 84px) - 128px)
+  );
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.recipe-alphabet-preview li {
+  font-size: 13px;
+  border-inline-start: 2px solid transparent;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.recipe-alphabet-preview li > button {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding: 8px;
+  text-align: start;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+  border-radius: 0;
+  overflow-wrap: anywhere;
+}
+.recipe-alphabet-preview li > button:focus-visible {
+  outline-offset: -3px;
+}
+.recipe-alphabet-preview .is-current {
+  background: var(--selected);
+  border-color: var(--green);
+  color: var(--ink);
+  font-weight: 600;
+}
+@media (max-width: 640px) {
+  .recipe-library,
+  .recipes-main > .page-heading {
+    padding-inline-end: 40px;
+  }
+  .recipe-alphabet {
+    inset-inline-end: 8px;
+    inline-size: 44px;
+  }
+}
+@media (max-height: 500px) {
+  .recipe-alphabet-track > span {
+    font-size: 8px;
+  }
+}

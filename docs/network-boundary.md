@@ -61,3 +61,23 @@ locally, and only for exact `chefkoch.de` / `www.chefkoch.de` recipe URLs after
 redirect validation. It never follows recipe category, tag or image links.
 Structured recipe metadata takes priority; the Chefkoch adapter fills missing
 fields from the recipe page. No cookies, accounts or browser automation are used.
+
+For all providers, the importer chooses the first usable image URL from recipe
+JSON-LD (including ImageObject URL/contentUrl and image lists), provider fallback,
+image microdata, Open Graph, then Twitter metadata. Relative URLs use the final
+validated page URL. Optional image URLs must be HTTP(S), contain no credentials,
+and be at most 2000 characters; unusable candidates are skipped. The importer
+does not download images or follow arbitrary page images. The editor stores the
+selected URL as the editable title-image source; the browser loads it as before.
+
+PDF export explicitly downloads shared recipe images through
+`POST /api/recipe-shares/image`. The share capability stays in the JSON body.
+The requested URL must exactly match an image in a snapshot the caller can read;
+access is checked again after the download. The downloader reuses the importer's
+public-address validation and DNS-pinned connection for every redirect. It accepts
+only JPEG, PNG, WebP, GIF and AVIF, at most 5 MB, within a single twelve-second
+deadline. SVG and HTML are rejected. Responses are `no-store` and `nosniff`;
+no upstream cookies or authorization headers are forwarded. A separate limit of
+1000 image requests per IP per minute supports large export batches while a
+three-request global concurrency cap bounds active downloads. Missing images do
+not prevent PDF creation; the client substitutes a recipe illustration.

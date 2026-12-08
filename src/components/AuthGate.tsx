@@ -8,6 +8,7 @@ import {
   refreshAccount,
 } from "../account.ts";
 import { ThemeToggle } from "./ThemeToggle.tsx";
+import { SiteFooter } from "./SiteFooter.tsx";
 
 export function passkeysAvailable() {
   return (
@@ -35,6 +36,7 @@ export function AccountShell({ children }: { children: React.ReactNode }) {
       <main className="auth-main" id="main">
         {children}
       </main>
+      <SiteFooter />
     </div>
   );
 }

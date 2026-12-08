@@ -1,0 +1,210 @@
+.import-dialog {
+  text-align: start;
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100dvh - 106px);
+  min-block-size: 0;
+}
+.dialog:has(> .import-dialog) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+.import-heading,
+.import-methods {
+  flex-shrink: 0;
+}
+.dialog .import-heading h2 {
+  font-size: 1.8rem;
+  margin-block: 4px 10px;
+}
+.dialog .import-heading p {
+  color: var(--muted);
+  line-height: 1.5;
+  max-inline-size: 44ch;
+  margin-block: 0 24px;
+}
+.import-methods {
+  display: flex;
+  border-block-end: 1px solid var(--line);
+  margin-block-end: 24px;
+}
+.import-method {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 8px;
+  border: 0;
+  border-radius: 4px 4px 0 0;
+  background: transparent;
+  color: var(--muted);
+  min-block-size: 48px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.import-method > svg {
+  flex-shrink: 0;
+}
+.import-method[aria-selected="true"] {
+  color: var(--green);
+}
+.import-method[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  border-block-end: 3px solid var(--green);
+}
+.import-method:focus-visible {
+  outline-offset: -3px;
+}
+.import-method:hover:not(:disabled) {
+  background: var(--panel);
+}
+.dialog .import-dialog h3 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  margin-block: 0 8px;
+}
+.dialog .import-description,
+.dialog .import-dialog .recipe-file-content > p {
+  color: var(--muted);
+  line-height: 1.5;
+  margin-block: 0 20px;
+  font-size: 0.9375rem;
+}
+.dialog .import-dialog .primary {
+  inline-size: 100%;
+  min-block-size: 48px;
+  justify-content: center;
+  margin-block-start: 8px;
+}
+.dialog .import-dialog .recipe-file-import {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  flex: 1;
+}
+.import-file-panel {
+  display: flex;
+  min-block-size: 0;
+}
+.import-link-panel,
+.recipe-file-content {
+  position: relative;
+  overflow: auto;
+  min-block-size: 0;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--green) var(--panel);
+  overscroll-behavior: contain;
+  padding: 3px;
+}
+.import-dialog .recipe-file-preview {
+  max-block-size: none;
+  overflow: visible;
+  padding-inline-start: 22px;
+}
+.recipe-file-actions {
+  flex-shrink: 0;
+  border-block-start: 1px solid var(--line);
+  margin-block-start: 12px;
+  padding-block-start: 8px;
+}
+.dialog .recipe-file-actions p {
+  font-size: 0.875rem;
+  line-height: 1.4;
+  color: var(--muted);
+  margin-block: 10px 0;
+}
+.dialog .recipe-file-content > [role="status"]:empty {
+  margin: 0;
+}
+.recipe-selected-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 10px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.recipe-selected-file > svg {
+  flex-shrink: 0;
+  color: var(--green);
+}
+.recipe-selected-file > span {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.recipe-selected-file > button {
+  flex-shrink: 0;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+}
+.dialog .import-dialog input[type="url"],
+.dialog .import-dialog input[type="file"] {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 48px;
+  font-size: 1rem;
+}
+.dialog .import-dialog input[type="file"] {
+  padding: 14px;
+  background: var(--panel);
+  border: 1px dashed var(--control-line);
+  border-radius: 8px;
+}
+.dialog .import-note {
+  font-size: 0.875rem;
+  color: var(--muted);
+  line-height: 1.5;
+  margin-block: 14px 0;
+}
+.dialog .import-availability {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  margin-block: 8px 0;
+}
+.import-dialog [hidden] {
+  display: none;
+}
+@media (max-width: 520px) {
+  .import-method {
+    font-size: 0.875rem;
+    gap: 6px;
+    padding-inline: 4px;
+    white-space: nowrap;
+  }
+  .import-method > svg {
+    inline-size: 18px;
+  }
+  .import-dialog {
+    max-block-size: calc(100dvh - 74px);
+  }
+  .dialog .import-heading h2 {
+    font-size: 1.5rem;
+  }
+}
+/* In a short landscape window, keep every control reachable in one outer scroll. */
+@media (max-height: 500px) {
+  .dialog:has(> .import-dialog) {
+    overflow: auto;
+  }
+  .import-dialog {
+    max-block-size: none;
+  }
+  .import-link-panel,
+  .recipe-file-content {
+    overflow: visible;
+    scrollbar-gutter: auto;
+  }
+}

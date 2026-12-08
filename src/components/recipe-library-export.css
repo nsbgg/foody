@@ -1,0 +1,31 @@
+.library-export {
+  margin-block: 16px 20px;
+}
+.recipe-library-action-panel .library-export {
+  flex: 1;
+}
+.library-export.is-selection {
+  margin: 0;
+  min-inline-size: 0;
+}
+.library-export.is-selection .library-export-bar {
+  border: 0;
+  padding: 0;
+  gap: 8px;
+}
+.library-export-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-block: 12px;
+  border-block: 1px solid var(--line);
+}
+.library-export-bar > span {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.library-export-bar button {
+  min-block-size: 44px;
+}

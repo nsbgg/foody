@@ -12,6 +12,9 @@ import { format } from "prettier";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const target = join(root, "THIRD_PARTY_NOTICES.md");
 const check = process.argv.includes("--check");
+// Audited vendored notices that are not root-level LICENSE/NOTICE files.
+// Keep this explicit: arbitrary recursive source trees are not a notice inventory.
+const supplementalNotices = new Map([["pako", ["lib/zlib/README"]]]);
 const lock = JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"));
 let output = `# Third-party notices
 
@@ -58,12 +61,17 @@ for (const relative of Object.keys(lock.packages).sort()) {
     output +=
       "Not installed on this platform; no local license text available.\n\n";
   } else {
+    const additional = supplementalNotices.get(name) || [];
+    for (const notice of additional)
+      if (!existsSync(join(directory, notice)))
+        throw new Error(`Missing supplemental notice for ${name}: ${notice}`);
     const notices = readdirSync(directory)
       .filter(
         (name) =>
           /^(licen[sc]e|copying|notice)(\.|$|-)/i.test(name) &&
           statSync(join(directory, name)).isFile(),
       )
+      .concat(additional)
       .sort();
     if (!notices.length) {
       output +=

@@ -1,8 +1,59 @@
 import { test, expect } from "./fixtures.ts";
+import { createRecipeImporter } from "../../server/recipe-import.ts";
+import { readFileSync } from "node:fs";
 
 const url = "https://www.chefkoch.de/rezepte/448991137121794/Waffeln.html";
 const invalidResponseMessage =
   "Der Importdienst hat keine gültige Antwort gesendet. Bitte versuche es erneut.";
+
+test("detected image source appears in the editor and survives saving", async ({
+  page,
+  request,
+}) => {
+  const source = "https://recipes.example/pasta";
+  const image = "https://recipes.example/photos/pasta.jpg";
+  const recipe = await createRecipeImporter(async () => ({
+    url: source,
+    html: `<meta property="og:image" content="/photos/pasta.jpg">
+      <script type="application/ld+json">${JSON.stringify({
+        "@type": "Recipe",
+        name: "Importierte Pasta mit Bild",
+        recipeIngredient: ["200 g Pasta"],
+        recipeInstructions: ["Pasta kochen."],
+      })}</script>`,
+  }))(source);
+  await page.route(image, (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      body: readFileSync(new URL("../../public/icon-192.png", import.meta.url)),
+    }),
+  );
+  await page.route("**/api/import", (route) =>
+    route.fulfill({ json: { recipe } }),
+  );
+  await page.goto("/");
+  await page.locator(".import-button").click();
+  await page.getByLabel("Rezeptadresse").fill(source);
+  await page.getByRole("button", { name: "Rezept übernehmen" }).click();
+  await expect(
+    page.getByLabel("Bildadresse für das Titelbild (optional)"),
+  ).toHaveValue(image);
+  await expect(
+    page.getByRole("img", { name: "Vorschau von Bild 1" }),
+  ).toHaveAttribute("src", image);
+  await page
+    .getByRole("button", { name: "Gericht speichern", exact: true })
+    .click();
+  await expect(page.locator("dialog.dialog")).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const { rows } = await (await request.get("/api/state")).json();
+      return rows.find(
+        (row: any) => row.kind === "recipe" && row.data.title === recipe.title,
+      )?.data.image;
+    })
+    .toBe(image);
+});
 
 for (const response of [
   { name: "empty proxy error", status: 500, body: "" },

@@ -4,6 +4,8 @@ import {
   startRegistration,
 } from "@simplewebauthn/browser";
 import type { SessionView } from "../shared/accounts.ts";
+import { recipeOperation } from "./recipe-operation.ts";
+import type { RecipeShareProgress } from "../shared/recipe-sharing.ts";
 import {
   clearPrivateStore,
   initStore,
@@ -162,6 +164,20 @@ export async function accountRequest<T = unknown>(
 ): Promise<T> {
   if (!state.loaded) await refreshAccount();
   return rawRequest<T>(path, body, method);
+}
+export async function accountRecipeOperation<T>(
+  path: string,
+  body: unknown,
+  onProgress: (progress: RecipeShareProgress) => void,
+  signal: AbortSignal,
+): Promise<T> {
+  if (!state.loaded) await refreshAccount();
+  return recipeOperation<T>(path, body, {
+    csrfToken: state.csrfToken,
+    householdId: state.activeHouseholdId,
+    onProgress,
+    signal,
+  });
 }
 export function refreshAccount(): Promise<void> {
   if (refreshing) return refreshing;

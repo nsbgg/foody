@@ -15,14 +15,12 @@ import {
   CookingPot,
   Download,
   Link,
-  Archive,
   Pencil,
   Play,
   Minus,
   GripHorizontal,
   Undo2,
   Share2,
-  CheckSquare,
   Check,
 } from "lucide-react";
 import "@fontsource/instrument-sans/400.css";
@@ -35,6 +33,7 @@ import { PwaUpdate } from "./PwaUpdate.tsx";
 import {
   useStore,
   change,
+  addRecipes,
   resolveConflict,
   privateStoragePrefix,
 } from "./store.ts";
@@ -57,6 +56,11 @@ import {
 } from "../shared/domain.ts";
 import type { RecipeRow, EntryRow } from "./types.ts";
 import { FoodArt } from "./components/FoodArt.tsx";
+import { RecipeLibrary } from "./components/RecipeLibrary.tsx";
+import { RecipeLibraryTools } from "./components/RecipeLibraryTools.tsx";
+import { SiteFooter } from "./components/SiteFooter.tsx";
+import { UpdatesPage } from "./components/UpdatesPage.tsx";
+import { RecipeLibraryExport } from "./components/RecipeLibraryExport.tsx";
 import { Dialog } from "./components/Dialog.tsx";
 import { Editor } from "./components/Editor.tsx";
 import { Importer } from "./components/Importer.tsx";
@@ -84,6 +88,7 @@ function App() {
   const [view, setView] = useState<"week" | "recipes" | "shopping">("week");
   const [accountOpen, setAccountOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
+  const recipeSearchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const header = headerRef.current;
     if (!header) return;
@@ -626,7 +631,13 @@ function App() {
       </header>
       <main
         id="main"
-        className={view === "shopping" ? "shopping-main" : undefined}
+        className={
+          view === "shopping"
+            ? "shopping-main"
+            : view === "recipes"
+              ? "recipes-main"
+              : undefined
+        }
       >
         <div
           className={`page-heading${view === "shopping" ? " shopping-heading" : ""}`}
@@ -948,51 +959,22 @@ function App() {
                 </div>
               </>
             ) : view === "recipes" ? (
-              <section>
-                <div className="library-tools">
-                  <button
-                    className="secondary"
-                    aria-pressed={selectingRecipes}
-                    onClick={() => {
-                      setSelectingRecipes(!selectingRecipes);
-                      setSelectedRecipes([]);
-                    }}
-                  >
-                    <CheckSquare size={16} />
-                    {selectingRecipes ? "Auswahl beenden" : "Rezepte auswählen"}
-                  </button>
-                  <button
-                    className="text-button"
-                    onClick={() => setModal({ type: "share", rows: [] })}
-                  >
-                    <Share2 size={16} />
-                    Geteilte Rezepte
-                  </button>
-                  <label className="search">
-                    <Search size={17} />
-                    <span className="sr-only">Gerichte suchen</span>
-                    <input
-                      placeholder="Gerichte oder Zutaten suchen"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                    />
-                  </label>
-                  <button
-                    className="secondary"
-                    onClick={() => setModal({ type: "import" })}
-                  >
-                    <Link size={16} />
-                    Rezept importieren
-                  </button>
-                  <button
-                    className="text-button"
-                    aria-pressed={showArchive}
-                    onClick={() => setShowArchive(!showArchive)}
-                  >
-                    <Archive size={16} />
-                    {showArchive ? "Aktive Gerichte" : "Archiv anzeigen"}
-                  </button>
-                </div>
+              <section className="recipe-library">
+                <RecipeLibraryTools
+                  key={account.activeHouseholdId}
+                  searchRef={recipeSearchRef}
+                  query={query}
+                  onQueryChange={setQuery}
+                  onImport={() => setModal({ type: "import" })}
+                  onSelect={() => {
+                    setSelectingRecipes(true);
+                    setSelectedRecipes([]);
+                  }}
+                  onOpenShared={() => setModal({ type: "share", rows: [] })}
+                  onToggleArchive={() => setShowArchive(!showArchive)}
+                  selecting={selectingRecipes}
+                  archived={showArchive}
+                />
                 <h2 className="library-label">
                   {showArchive
                     ? "Archivierte Gerichte"
@@ -1005,50 +987,96 @@ function App() {
                     role="region"
                     aria-label="Rezeptauswahl"
                   >
-                    <span role="status">
-                      {selectedRecipes.length} ausgewählt
-                    </span>
-                    <button
-                      className="text-button"
-                      disabled={!filtered.length && !selectedRecipes.length}
-                      onClick={() =>
-                        setSelectedRecipes((selected) =>
-                          allFilteredSelected || !filtered.length
-                            ? []
-                            : [
-                                ...new Set([
-                                  ...selected,
-                                  ...filtered.map((row) => row.id),
-                                ]),
-                              ],
-                        )
-                      }
-                    >
-                      {allFilteredSelected ||
-                      (!filtered.length && selectedRecipes.length)
-                        ? "Alles abwählen"
-                        : "Alles auswählen"}
-                    </button>
-                    <button
-                      className="primary"
-                      disabled={!selectedRecipes.length}
-                      onClick={() =>
-                        setModal({
-                          type: "share",
-                          rows: recipes.filter((row) =>
-                            selectedRecipes.includes(row.id),
-                          ),
-                        })
-                      }
-                    >
-                      <Share2 size={16} />
-                      Auswahl teilen
-                    </button>
+                    {selectingRecipes && (
+                      <div className="recipe-selection-heading">
+                        <strong role="status">
+                          {selectedRecipes.length} ausgewählt
+                        </strong>
+                        <button
+                          type="button"
+                          className="text-button"
+                          aria-label="Auswahl beenden"
+                          onClick={() => {
+                            recipeSearchRef.current?.focus();
+                            setSelectingRecipes(false);
+                            setSelectedRecipes([]);
+                          }}
+                        >
+                          <X size={16} />
+                          <span className="recipe-selection-exit-label">
+                            Auswahl beenden
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                    <div className="recipe-selection-actions">
+                      {selectingRecipes && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={!filtered.length && !selectedRecipes.length}
+                          onClick={() =>
+                            setSelectedRecipes((selected) =>
+                              allFilteredSelected || !filtered.length
+                                ? []
+                                : [
+                                    ...new Set([
+                                      ...selected,
+                                      ...filtered.map((row) => row.id),
+                                    ]),
+                                  ],
+                            )
+                          }
+                        >
+                          {allFilteredSelected ||
+                          (!filtered.length && selectedRecipes.length)
+                            ? "Alles abwählen"
+                            : "Alles auswählen"}
+                        </button>
+                      )}
+                      <RecipeLibraryExport
+                        key={`${account.user?.id}:${account.activeHouseholdId}`}
+                        rows={
+                          selectingRecipes
+                            ? recipes.filter((row) =>
+                                selectedRecipes.includes(row.id),
+                              )
+                            : filtered
+                        }
+                        selecting={selectingRecipes}
+                      />
+                      {selectingRecipes && (
+                        <button
+                          type="button"
+                          className="primary"
+                          aria-label="Auswahl teilen"
+                          disabled={!selectedRecipes.length}
+                          onClick={() =>
+                            setModal({
+                              type: "share",
+                              rows: recipes.filter((row) =>
+                                selectedRecipes.includes(row.id),
+                              ),
+                            })
+                          }
+                        >
+                          <Share2 size={16} />
+                          <span className="recipe-share-label-full">
+                            Auswahl teilen
+                          </span>
+                          <span className="recipe-share-label-short">
+                            Teilen
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
-                <div className="recipe-grid">
-                  {filtered.map((row) => recipeCard(row))}
-                </div>
+                <RecipeLibrary
+                  rows={filtered}
+                  renderRecipe={(row) => recipeCard(row)}
+                  onOpenRecipe={(row) => setModal({ type: "recipe", row })}
+                />
                 {!filtered.length && (
                   <p className="empty">
                     Hier sind noch keine passenden Gerichte. Lege dein erstes
@@ -1067,6 +1095,7 @@ function App() {
           </>
         )}
       </main>
+      <SiteFooter />
       <div className="toast" role="status">
         {notice}
       </div>
@@ -1089,6 +1118,14 @@ function App() {
           ) : modal.type === "import" ? (
             <Importer
               onImported={(recipe) => setModal({ type: "edit", draft: recipe })}
+              onFilesImported={async (recipes) => {
+                const saved = await addRecipes(recipes);
+                if (saved) {
+                  setModal((current) => (current === modal ? null : current));
+                  setNotice(`${recipes.length} Rezepte importiert`);
+                }
+                return saved;
+              }}
             />
           ) : modal.type === "recipe" ? (
             <RecipeDetail
@@ -1220,5 +1257,11 @@ function App() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  window.location.pathname === "/share" ? <SharedRecipesPage /> : <App />,
+  window.location.pathname === "/share" ? (
+    <SharedRecipesPage />
+  ) : window.location.pathname.replace(/\/$/, "") === "/neuigkeiten" ? (
+    <UpdatesPage />
+  ) : (
+    <App />
+  ),
 );

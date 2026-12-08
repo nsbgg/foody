@@ -1,6 +1,12 @@
 ﻿import { get, update, keys, del } from "idb-keyval";
 import { useSyncExternalStore } from "react";
-import type { Row, Kind, Operation } from "../shared/domain.ts";
+import {
+  recipeSchema,
+  type Recipe,
+  type Row,
+  type Kind,
+  type Operation,
+} from "../shared/domain.ts";
 import {
   normalize,
   visibleRows,
@@ -222,6 +228,28 @@ export async function change(
   if (saved) void sync();
   return saved;
 }
+export async function addRecipes(recipes: Recipe[]): Promise<boolean> {
+  if (!scope || !state.loaded || !recipes.length) return false;
+  // Validate the entire file before writing; one local transaction saves the batch.
+  const validated = recipes.map((recipe) => recipeSchema.parse(recipe));
+  const version = generation;
+  const context = scope;
+  const operations = validated.map((recipe) =>
+    makeChange(state.rows, "recipe", crypto.randomUUID(), recipe),
+  );
+  const saved = await persist(
+    (current) =>
+      operations.reduce(
+        (next, operation) => queueChange(next, operation),
+        current,
+      ),
+    context,
+    version,
+  );
+  if (saved && version === generation) void sync();
+  return saved && version === generation;
+}
+
 export async function resolveConflict(id: string, choice: "local" | "remote") {
   const saved = await persist((current) => chooseConflict(current, id, choice));
   if (saved) void sync();

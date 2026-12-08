@@ -2,7 +2,7 @@ import { test, expect, type APIRequestContext } from "./fixtures.ts";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 
-test("bulk selection has no recipe count limit and stays below the sticky navigation", async ({
+test("more than fifty recipes with images can be shared and imported as one selection", async ({
   page,
   request,
 }) => {
@@ -10,25 +10,51 @@ test("bulk selection has no recipe count limit and stays below the sticky naviga
   const original = state.rows.find(
     (row: { kind: string }) => row.kind === "recipe",
   );
-  const operations = Array.from({ length: 25 }, (_, i) => ({
+  const image = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 512;
+    const context = canvas.getContext("2d")!;
+    const pixels = context.createImageData(512, 512);
+    let noise = 42;
+    for (let index = 0; index < pixels.data.length; index++) {
+      noise = (Math.imul(noise, 1664525) + 1013904223) >>> 0;
+      pixels.data[index] = index % 4 === 3 ? 255 : noise >>> 24;
+    }
+    context.putImageData(pixels, 0, 0);
+    return canvas.toDataURL("image/jpeg", 0.9);
+  });
+  expect(image.length * 50).toBeGreaterThan(8 * 1024 * 1024);
+  expect(image.length).toBeLessThan(500_000);
+  const operations = Array.from({ length: 50 }, (_, i) => ({
     opId: randomUUID(),
     id: randomUUID(),
     kind: "recipe",
     baseRev: 0,
-    data: { ...original.data, title: `Bulk recipe ${i}` },
+    data: { ...original.data, title: `Bulk recipe ${i}`, image },
   }));
-  expect((await request.post("/api/sync", { data: { operations } })).ok()).toBe(
-    true,
-  );
+  for (let offset = 0; offset < operations.length; offset += 10)
+    expect(
+      (
+        await request.post("/api/sync", {
+          data: { operations: operations.slice(offset, offset + 10) },
+        })
+      ).ok(),
+    ).toBe(true);
   await page.goto("/");
   await page.getByRole("button", { name: "Gerichte", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Mehr Aktionen", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Rezepte auswählen", exact: true })
     .click();
   const bar = page.getByRole("region", { name: "Rezeptauswahl" });
   const checkboxes = page.locator(".recipe-share-selection input");
-  const count = await checkboxes.count();
-  expect(count).toBeGreaterThan(20);
+  const count =
+    state.rows.filter((row: { kind: string }) => row.kind === "recipe").length +
+    operations.length;
+  await expect(checkboxes).toHaveCount(count);
+  expect(count).toBeGreaterThan(50);
   await bar
     .getByRole("button", { name: "Alles auswählen", exact: true })
     .click();
@@ -75,6 +101,54 @@ test("bulk selection has no recipe count limit and stays below the sticky naviga
   await expect(
     page.getByRole("textbox", { name: "Freigabelink", exact: true }),
   ).toHaveValue(/\/share#[A-Za-z0-9_-]{43}$/);
+  const url = await page
+    .getByRole("textbox", { name: "Freigabelink", exact: true })
+    .inputValue();
+  const token = new URL(url).hash.slice(1);
+  const preview = await request.post("/api/recipe-shares/resolve", {
+    data: { token },
+  });
+  expect(preview.ok()).toBe(true);
+  const content = await preview.json();
+  const sharedRecipes = [...content.recipes];
+  let nextOffset = content.nextOffset;
+  while (nextOffset !== undefined) {
+    const response = await request.post("/api/recipe-shares/resolve", {
+      data: { token, offset: nextOffset },
+    });
+    expect(response.ok()).toBe(true);
+    const page = await response.json();
+    sharedRecipes.push(...page.recipes);
+    nextOffset = page.nextOffset;
+  }
+  expect(content.recipeCount).toBe(count);
+  expect(
+    sharedRecipes.filter((recipe: any) => recipe.image === image),
+  ).toHaveLength(50);
+  await page.goto(url);
+  await expect(page.locator(".shared-recipe")).toHaveCount(count);
+  const destination = await (
+    await request.post("/api/households", {
+      data: { name: "Viele Rezepte empfangen" },
+    })
+  ).json();
+  const targetId = destination.household.id;
+  const accepted = await request.post(
+    `/api/recipe-shares/${content.id}/accept`,
+    { data: { token, householdId: targetId } },
+  );
+  expect(accepted.ok()).toBe(true);
+  expect((await accepted.json()).recipeIds).toHaveLength(count);
+  const again = await request.post(`/api/recipe-shares/${content.id}/accept`, {
+    data: { token, householdId: targetId },
+  });
+  expect((await again.json()).alreadyAccepted).toBe(true);
+  const copied = await (
+    await request.get("/api/state", { headers: { "X-Household-Id": targetId } })
+  ).json();
+  expect(copied.rows.filter((row: any) => row.kind === "recipe")).toHaveLength(
+    count,
+  );
 });
 
 test("household links select only their bound destination even when the source household is active", async ({
@@ -302,6 +376,9 @@ test("guest batch links expose only snapshots and stop working after revocation"
     await page.goto("/");
     await page.getByRole("button", { name: "Gerichte", exact: true }).click();
     await page
+      .getByRole("button", { name: "Mehr Aktionen", exact: true })
+      .click();
+    await page
       .getByRole("button", { name: "Geteilte Rezepte", exact: true })
       .click();
     await expect(page.locator("dialog")).toBeVisible();
@@ -458,6 +535,9 @@ test("recipe detail and library offer single and bulk sharing without changing t
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Gerichte", exact: true }).click();
   await page
+    .getByRole("button", { name: "Mehr Aktionen", exact: true })
+    .click();
+  await page
     .getByRole("button", { name: "Rezepte auswählen", exact: true })
     .click();
   const checkboxes = page.locator(".recipe-share-selection input");
@@ -479,6 +559,9 @@ test("recipe detail and library offer single and bulk sharing without changing t
   ).toHaveValue(/\/share#[A-Za-z0-9_-]{43}$/);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.keyboard.press("Escape");
+  await page
+    .getByRole("button", { name: "Mehr Aktionen", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Geteilte Rezepte", exact: true })
     .click();
@@ -539,15 +622,14 @@ test("a delayed public preview cannot restore content after a newer denial", asy
     });
     await page.goto(`/share#${token}`);
     await first;
+    const discardedRequest = page.waitForEvent("requestfailed", {
+      predicate: (request) =>
+        request.url().endsWith("/api/recipe-shares/resolve"),
+    });
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.getByRole("alert")).toContainText("Freigabe widerrufen");
-    const delayedResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith("/api/recipe-shares/resolve") &&
-        response.status() === 200,
-    );
     release();
-    await delayedResponse;
+    await discardedRequest;
     await expect(
       page.getByRole("heading", { name: selected[0].data.title, exact: true }),
     ).toHaveCount(0);

@@ -7,6 +7,7 @@ import { seedRows } from "../shared/seed.ts";
 import { Store } from "./store.ts";
 import { ImportError } from "./importer.ts";
 import { importRecipe } from "./recipe-import.ts";
+import { installRecipeExportImages } from "./recipe-export-images.ts";
 import { allowedHosts, trustedHost, trustedApiRequest } from "./origin.ts";
 import { AccountService } from "./accounts.ts";
 import { HouseholdService, HouseholdError } from "./households.ts";
@@ -64,6 +65,9 @@ app.get("/api/health", (_req, res) => res.json({ ok: true }));
 accounts.install(app);
 const recipeSharing = new RecipeSharingService(accounts.db, households, store);
 installPublicRecipeSharing(app, recipeSharing, accounts);
+// Image batches have their own bounded budget so a 500-recipe PDF is not
+// throttled by the general API limit; this installer requires login and CSRF.
+installRecipeExportImages(app, accounts, households, store);
 const mcpAccess = new McpAccessService(accounts.db, households);
 installMcpTransport(app, mcpAccess, store);
 const apiLimit = new Map<string, { count: number; until: number }>();

@@ -11,13 +11,14 @@ import {
   type RecipeShareContent,
   type RecipeShareTarget,
   type RecipeShareView,
+  type RecipeShareProgress,
 } from "../shared/recipe-sharing.ts";
 import type { AccountService } from "./accounts.ts";
 import type { HouseholdService } from "./households.ts";
 import type { Store } from "./store.ts";
+import { createRecipeImageFetcher, ImportError } from "./importer.ts";
 
 const DAY = 86_400_000;
-const MAX_BYTES = 8 * 1024 * 1024;
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
 type ShareRow = {
@@ -85,18 +86,66 @@ export class RecipeSharingService {
       tokenHash TEXT NOT NULL UNIQUE, target TEXT NOT NULL, snapshots TEXT NOT NULL, createdAt INTEGER NOT NULL,
       expiresAt INTEGER NOT NULL, revokedAt INTEGER);
       CREATE INDEX IF NOT EXISTS recipe_shares_household ON recipe_shares(householdId,createdAt);
+      CREATE TABLE IF NOT EXISTS recipe_share_items (
+        shareId TEXT NOT NULL REFERENCES recipe_shares(id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,title TEXT NOT NULL,data TEXT NOT NULL,
+        PRIMARY KEY(shareId,position));
+      CREATE TABLE IF NOT EXISTS recipe_share_images (
+        shareId TEXT NOT NULL REFERENCES recipe_shares(id) ON DELETE CASCADE,
+        url TEXT NOT NULL, PRIMARY KEY(shareId,url));
+      CREATE TABLE IF NOT EXISTS recipe_share_image_index (
+        shareId TEXT PRIMARY KEY REFERENCES recipe_shares(id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS recipe_share_limits(userId TEXT PRIMARY KEY,count INTEGER NOT NULL,until INTEGER NOT NULL);
       CREATE TRIGGER IF NOT EXISTS recipe_shares_member_removed AFTER DELETE ON household_members BEGIN
         UPDATE recipe_shares SET revokedAt=CAST(strftime('%s','now') AS INTEGER)*1000
         WHERE householdId=OLD.householdId AND createdBy=OLD.userId AND revokedAt IS NULL;
       END;`);
+    // Existing normalized and legacy links are indexed once during upgrade.
+    // Iterate one share and one snapshot at a time; large inline images never
+    // enter the small URL index or a combined in-memory recipe collection.
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const stored of db
+        .prepare(
+          `SELECT * FROM recipe_shares
+        WHERE NOT EXISTS (SELECT 1 FROM recipe_share_image_index WHERE shareId=recipe_shares.id)`,
+        )
+        .iterate()) {
+        const row = stored as ShareRow;
+        for (const data of this.items(row))
+          this.indexImages(row.id, JSON.parse(data) as Recipe);
+        db.prepare("INSERT INTO recipe_share_image_index VALUES (?)").run(
+          row.id,
+        );
+      }
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
     // Receipts live with the copied recipes, so one SQLite transaction commits
     // both the entire batch and its idempotency receipt, even across restarts.
     store.db.exec(`CREATE TABLE IF NOT EXISTS recipe_share_receipts (
       shareId TEXT NOT NULL, householdId TEXT NOT NULL, recipeIds TEXT NOT NULL, PRIMARY KEY(shareId,householdId));`);
   }
+  private indexImages(shareId: string, recipe: Recipe) {
+    const insert = this.db.prepare(
+      "INSERT OR IGNORE INTO recipe_share_images VALUES (?,?)",
+    );
+    for (const url of new Set([recipe.image, ...(recipe.images ?? [])]))
+      if (/^https?:\/\//i.test(url) && safeURL(url) === url)
+        insert.run(shareId, url);
+  }
   private view(row: ShareRow): RecipeShareView {
-    const recipes = JSON.parse(row.snapshots) as Recipe[];
+    const titles =
+      row.snapshots === "[]"
+        ? this.db
+            .prepare(
+              "SELECT title FROM recipe_share_items WHERE shareId=? ORDER BY position",
+            )
+            .all(row.id)
+            .map((item) => String(item.title))
+        : (JSON.parse(row.snapshots) as Recipe[]).map((recipe) => recipe.title);
     return {
       id: row.id,
       sourceHouseholdName: String(
@@ -104,15 +153,20 @@ export class RecipeSharingService {
           .prepare("SELECT name FROM households WHERE id=?")
           .get(row.householdId)?.name || "Haushalt",
       ),
-      recipeTitles: recipes.map((r) => r.title),
-      recipeCount: recipes.length,
+      recipeTitles: titles,
+      recipeCount: titles.length,
       createdAt: row.createdAt,
       expiresAt: row.expiresAt,
       revoked: row.revokedAt !== null,
       target: JSON.parse(row.target),
     };
   }
-  create(userId: string, householdId: string, input: CreateRecipeShare) {
+  create(
+    userId: string,
+    householdId: string,
+    input: CreateRecipeShare,
+    onProgress?: (progress: RecipeShareProgress) => void,
+  ) {
     this.households.requireMember(userId, householdId);
     const parsed = createRecipeShareSchema.parse(input);
     if (parsed.target.kind === "household")
@@ -146,32 +200,7 @@ export class RecipeSharingService {
         "share_limit",
         "Zu viele Freigaben. Widerrufe alte Links oder warte kurz.",
       );
-    const rows = new Map(
-      this.store
-        .rows(householdId)
-        .filter((row) => row.kind === "recipe")
-        .map((row) => [row.id, row]),
-    );
-    let bytes = 2; // JSON array brackets; stop before accumulating an oversized batch.
-    const recipes = parsed.recipeIds.map((id, index) => {
-      const row = rows.get(id);
-      if (!row)
-        throw new RecipeSharingError(
-          404,
-          "recipe_not_found",
-          "Ein ausgewähltes Rezept ist nicht verfügbar.",
-        );
-      const serialized = JSON.stringify(snapshot(row.data));
-      bytes += Buffer.byteLength(serialized) + (index > 0 ? 1 : 0);
-      if (bytes > MAX_BYTES)
-        throw new RecipeSharingError(
-          413,
-          "share_too_large",
-          "Die ausgewählten Rezepte sind zusammen zu groß. Teile weniger Rezepte gleichzeitig.",
-        );
-      return serialized;
-    });
-    const snapshots = `[${recipes.join(",")}]`;
+    onProgress?.({ completed: 0, total: parsed.recipeIds.length });
     const token = randomBytes(32).toString("base64url");
     const row: ShareRow = {
       id: randomUUID(),
@@ -179,25 +208,79 @@ export class RecipeSharingService {
       createdBy: userId,
       tokenHash: digest(token),
       target: JSON.stringify(parsed.target),
-      snapshots,
+      snapshots: "[]",
       createdAt: now,
       expiresAt: now + parsed.expiresInDays * DAY,
       revokedAt: null,
     };
-    this.db
-      .prepare("INSERT INTO recipe_shares VALUES (?,?,?,?,?,?,?,?,?)")
-      .run(
-        row.id,
-        row.householdId,
-        row.createdBy,
-        row.tokenHash,
-        row.target,
-        row.snapshots,
-        row.createdAt,
-        row.expiresAt,
-        null,
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare("INSERT INTO recipe_shares VALUES (?,?,?,?,?,?,?,?,?)")
+        .run(
+          row.id,
+          row.householdId,
+          row.createdBy,
+          row.tokenHash,
+          row.target,
+          row.snapshots,
+          row.createdAt,
+          row.expiresAt,
+          null,
+        );
+      const source = this.store.db.prepare(
+        "SELECT data FROM household_rows WHERE householdId=? AND id=? AND kind='recipe'",
       );
-    return { share: this.view(row), token };
+      const insert = this.db.prepare(
+        "INSERT INTO recipe_share_items VALUES (?,?,?,?)",
+      );
+      parsed.recipeIds.forEach((id, index) => {
+        const stored = source.get(householdId, id);
+        if (!stored)
+          throw new RecipeSharingError(
+            404,
+            "recipe_not_found",
+            "Ein ausgewähltes Rezept ist nicht verfügbar.",
+          );
+        const recipe = snapshot(JSON.parse(String(stored.data)));
+        insert.run(row.id, index, recipe.title, JSON.stringify(recipe));
+        this.indexImages(row.id, recipe);
+        if (index + 1 < parsed.recipeIds.length)
+          onProgress?.({
+            completed: index + 1,
+            total: parsed.recipeIds.length,
+          });
+      });
+      this.db
+        .prepare("INSERT INTO recipe_share_image_index VALUES (?)")
+        .run(row.id);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    const result = { share: this.view(row), token };
+    onProgress?.({
+      completed: parsed.recipeIds.length,
+      total: parsed.recipeIds.length,
+    });
+    return result;
+  }
+  private *items(row: ShareRow, offset = 0): Generator<string> {
+    // Legacy links contain one bounded JSON array; retain them unchanged.
+    if (row.snapshots !== "[]") {
+      for (const recipe of (JSON.parse(row.snapshots) as Recipe[]).slice(
+        offset,
+      ))
+        yield JSON.stringify(recipe);
+      return;
+    }
+    for (const item of this.db
+      .prepare(
+        "SELECT data FROM recipe_share_items WHERE shareId=? AND position>=? ORDER BY position",
+      )
+      .iterate(row.id, offset))
+      yield String(item.data);
   }
   list(userId: string, householdId: string) {
     this.households.requireMember(userId, householdId);
@@ -218,10 +301,18 @@ export class RecipeSharingService {
       .run(Date.now(), id, householdId);
     if (!result.changes) throw unavailable();
   }
-  private authorize(token: string, userId: string | null): ShareRow {
+  private authorize(
+    token: string,
+    userId: string | null,
+    metadataOnly = false,
+  ): ShareRow {
     if (!recipeShareTokenSchema.safeParse(token).success) throw unavailable();
     const row = this.db
-      .prepare("SELECT * FROM recipe_shares WHERE tokenHash=?")
+      .prepare(
+        metadataOnly
+          ? "SELECT id,householdId,createdBy,tokenHash,target,'[]' AS snapshots,createdAt,expiresAt,revokedAt FROM recipe_shares WHERE tokenHash=?"
+          : "SELECT * FROM recipe_shares WHERE tokenHash=?",
+      )
       .get(digest(token)) as ShareRow | undefined;
     if (!row || row.revokedAt !== null || row.expiresAt <= Date.now())
       throw unavailable();
@@ -258,22 +349,69 @@ export class RecipeSharingService {
       throw unavailable();
     return row;
   }
-  resolve(token: string, userId: string | null): RecipeShareContent {
+  resolve(
+    token: string,
+    userId: string | null,
+    offset?: number,
+  ): RecipeShareContent {
     const row = this.authorize(token, userId);
-    const recipes = JSON.parse(row.snapshots) as Recipe[];
+    const recipeCount =
+      row.snapshots === "[]"
+        ? Number(
+            this.db
+              .prepare(
+                "SELECT count(*) AS n FROM recipe_share_items WHERE shareId=?",
+              )
+              .get(row.id)!.n,
+          )
+        : (JSON.parse(row.snapshots) as Recipe[]).length;
+    const recipes: Recipe[] = [];
+    let bytes = 0;
+    for (const data of this.items(row, offset)) {
+      const size = Buffer.byteLength(data);
+      if (
+        offset !== undefined &&
+        recipes.length &&
+        (recipes.length >= 20 || bytes + size > 6_000_000)
+      )
+        break;
+      recipes.push(JSON.parse(data) as Recipe);
+      bytes += size;
+    }
     const target = JSON.parse(row.target) as RecipeShareTarget;
     return {
       id: row.id,
-      recipeCount: recipes.length,
+      recipeCount,
       createdAt: row.createdAt,
       expiresAt: row.expiresAt,
       recipes,
+      ...(offset !== undefined && offset + recipes.length < recipeCount
+        ? { nextOffset: offset + recipes.length }
+        : {}),
       ...(target.kind === "household"
         ? { targetHouseholdId: target.householdId }
         : {}),
     };
   }
-  accept(userId: string, id: string, token: string, householdId: string) {
+  imageURL(token: string, userId: string | null, url: string): string {
+    const row = this.authorize(token, userId, true);
+    // The proxy is a capability of this immutable share, never an arbitrary URL fetcher.
+    if (!/^https?:\/\//i.test(url) || safeURL(url) !== url) throw unavailable();
+    if (
+      this.db
+        .prepare("SELECT 1 FROM recipe_share_images WHERE shareId=? AND url=?")
+        .get(row.id, url)
+    )
+      return url;
+    throw unavailable();
+  }
+  accept(
+    userId: string,
+    id: string,
+    token: string,
+    householdId: string,
+    onProgress?: (progress: RecipeShareProgress) => void,
+  ) {
     const row = this.authorize(token, userId);
     if (row.id !== id) throw unavailable();
     this.households.requireMember(userId, householdId);
@@ -281,6 +419,7 @@ export class RecipeSharingService {
     if (target.kind === "household" && target.householdId !== householdId)
       throw unavailable();
     const db = this.store.db;
+    let committed = false;
     db.exec("BEGIN IMMEDIATE");
     try {
       const prior = db
@@ -289,29 +428,48 @@ export class RecipeSharingService {
         )
         .get(id, householdId);
       if (prior) {
+        const recipeIds = JSON.parse(String(prior.recipeIds)) as string[];
         db.exec("COMMIT");
+        committed = true;
+        onProgress?.({ completed: recipeIds.length, total: recipeIds.length });
         return {
-          recipeIds: JSON.parse(String(prior.recipeIds)) as string[],
+          recipeIds,
           alreadyAccepted: true,
         };
       }
-      const recipes = (JSON.parse(row.snapshots) as unknown[]).map(snapshot);
-      const ids = recipes.map(() => randomUUID());
+      const ids: string[] = [];
+      const total =
+        row.snapshots === "[]"
+          ? Number(
+              this.db
+                .prepare(
+                  "SELECT count(*) AS n FROM recipe_share_items WHERE shareId=?",
+                )
+                .get(row.id)!.n,
+            )
+          : (JSON.parse(row.snapshots) as Recipe[]).length;
+      onProgress?.({ completed: 0, total });
       const insert = db.prepare(
         "INSERT INTO household_rows (householdId,id,kind,rev,data) VALUES (?,?,'recipe',1,?)",
       );
-      recipes.forEach((recipe, index) =>
-        insert.run(householdId, ids[index], JSON.stringify(recipe)),
-      );
+      for (const data of this.items(row)) {
+        const recipe = snapshot(JSON.parse(data));
+        const id = randomUUID();
+        insert.run(householdId, id, JSON.stringify(recipe));
+        ids.push(id);
+        if (ids.length < total) onProgress?.({ completed: ids.length, total });
+      }
       db.prepare("INSERT INTO recipe_share_receipts VALUES (?,?,?)").run(
         id,
         householdId,
         JSON.stringify(ids),
       );
       db.exec("COMMIT");
+      committed = true;
+      onProgress?.({ completed: ids.length, total });
       return { recipeIds: ids, alreadyAccepted: false };
     } catch (error) {
-      db.exec("ROLLBACK");
+      if (!committed) db.exec("ROLLBACK");
       throw error;
     }
   }
@@ -345,7 +503,73 @@ export function installPublicRecipeSharing(
   app: Express,
   service: RecipeSharingService,
   accounts: AccountService,
+  fetchImage = createRecipeImageFetcher(),
 ) {
+  const imageBuckets = new Map<string, { count: number; until: number }>();
+  let activeImageFetches = 0;
+  app.post("/api/recipe-shares/image", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    const now = Date.now();
+    for (const [key, bucket] of imageBuckets)
+      if (bucket.until <= now) imageBuckets.delete(key);
+    const key = req.ip || req.socket.remoteAddress || "unknown";
+    if (!imageBuckets.has(key) && imageBuckets.size >= 5000) {
+      res.setHeader("Retry-After", "60");
+      res.status(429).json({ error: "Bitte später erneut versuchen." });
+      return;
+    }
+    const bucket = imageBuckets.get(key) || { count: 0, until: now + 60_000 };
+    imageBuckets.set(key, bucket);
+    // A large authorized PDF batch must not consume the much smaller preview budget.
+    if (++bucket.count > 1000) {
+      res.setHeader(
+        "Retry-After",
+        String(Math.max(1, Math.ceil((bucket.until - now) / 1000))),
+      );
+      res
+        .status(429)
+        .json({ error: "Zu viele Bildanfragen. Bitte kurz warten." });
+      return;
+    }
+    let fetching = false;
+    try {
+      const parsed = z
+        .object({ token: recipeShareTokenSchema, url: z.url().max(2000) })
+        .strict()
+        .parse(req.body);
+      const url = service.imageURL(
+        parsed.token,
+        accounts.authenticatedUserId(req),
+        parsed.url,
+      );
+      if (activeImageFetches >= 3) {
+        res.setHeader("Retry-After", "1");
+        res.status(429).json({
+          error: "Gerade werden mehrere Bilder geladen. Bitte kurz warten.",
+        });
+        return;
+      }
+      activeImageFetches++;
+      fetching = true;
+      const image = await fetchImage(url);
+      // Do not finish an in-flight image request after revocation or loss of access.
+      service.imageURL(
+        parsed.token,
+        accounts.authenticatedUserId(req),
+        parsed.url,
+      );
+      res.type(image.contentType).send(Buffer.from(image.bytes));
+    } catch (error) {
+      if (error instanceof ImportError) {
+        res.status(422).json({
+          error: "Das Rezeptbild konnte nicht für den Export geladen werden.",
+        });
+      } else respondError(res, error);
+    } finally {
+      if (fetching) activeImageFetches--;
+    }
+  });
   const buckets = new Map<string, { count: number; until: number }>();
   app.post("/api/recipe-shares/resolve", (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -366,13 +590,25 @@ export function installPublicRecipeSharing(
     }
     try {
       const parsed = z
-        .object({ token: recipeShareTokenSchema })
+        .object({
+          token: recipeShareTokenSchema,
+          offset: z
+            .number()
+            .int()
+            .min(0)
+            .max(Number.MAX_SAFE_INTEGER)
+            .optional(),
+        })
         .strict()
         .parse(req.body);
       // This endpoint is read-only: no anonymous sessions are allocated and no
       // CSRF exception grants a write capability. Protected targets still need login.
       res.json(
-        service.resolve(parsed.token, accounts.authenticatedUserId(req)),
+        service.resolve(
+          parsed.token,
+          accounts.authenticatedUserId(req),
+          parsed.offset ?? 0,
+        ),
       );
     } catch (error) {
       respondError(res, error);
@@ -385,6 +621,64 @@ export function installRecipeSharing(
   accounts: AccountService,
   _households: HouseholdService,
 ) {
+  function runWithProgress(
+    req: Request,
+    res: Response,
+    status: number,
+    work: (report?: (progress: RecipeShareProgress) => void) => unknown,
+  ) {
+    if (
+      !req.accepts("application/x-ndjson") ||
+      !req.get("Accept")?.includes("application/x-ndjson")
+    ) {
+      res.status(status).json(work());
+      return;
+    }
+    let lastPercent = -1;
+    let lastWrite = 0;
+    const write = (value: unknown) => {
+      if (!res.headersSent) {
+        res.status(status).type("application/x-ndjson");
+        res.setHeader("Cache-Control", "no-store, no-transform");
+        res.setHeader("X-Accel-Buffering", "no");
+        res.flushHeaders();
+      }
+      res.write(`${JSON.stringify(value)}\n`);
+      // Flush small progress records even while the SQLite transaction runs.
+      res.socket?.uncork();
+    };
+    try {
+      const result = work((progress) => {
+        if (res.destroyed)
+          throw new RecipeSharingError(
+            499,
+            "share_cancelled",
+            "Vorgang abgebrochen.",
+          );
+        const percent = Math.floor((progress.completed / progress.total) * 100);
+        if (percent === lastPercent && Date.now() - lastWrite < 1000) return;
+        lastPercent = percent;
+        lastWrite = Date.now();
+        write({ type: "progress", ...progress });
+      });
+      write({ type: "result", result });
+      res.end();
+    } catch (error) {
+      if (!res.headersSent) throw error;
+      if (!res.destroyed) {
+        write({
+          type: "error",
+          error:
+            error instanceof RecipeSharingError
+              ? error.message
+              : "Die Freigabe konnte nicht verarbeitet werden.",
+          code:
+            error instanceof RecipeSharingError ? error.code : "share_failed",
+        });
+        res.end();
+      }
+    }
+  }
   function protectedRoute(
     req: Request,
     res: Response,
@@ -402,9 +696,9 @@ export function installRecipeSharing(
   app.post("/api/households/:householdId/recipe-shares", (req, res) =>
     protectedRoute(req, res, (userId) => {
       const input = createRecipeShareSchema.parse(req.body);
-      res
-        .status(201)
-        .json(service.create(userId, String(req.params.householdId), input));
+      runWithProgress(req, res, 201, (report) =>
+        service.create(userId, String(req.params.householdId), input, report),
+      );
     }),
   );
   app.get("/api/households/:householdId/recipe-shares", (req, res) =>
@@ -435,12 +729,13 @@ export function installRecipeSharing(
         })
         .strict()
         .parse(req.body);
-      res.json(
+      runWithProgress(req, res, 200, (report) =>
         service.accept(
           userId,
           String(req.params.shareId),
           input.token,
           input.householdId,
+          report,
         ),
       );
     }),

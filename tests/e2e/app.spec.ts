@@ -236,6 +236,9 @@ test("recipe editing leaves planned snapshots unchanged and archive is reversibl
   await expect(
     page.getByRole("button", { name: base.data.title + " neu", exact: true }),
   ).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Mehr Aktionen", exact: true })
+    .click();
   await page.getByRole("button", { name: "Archiv anzeigen" }).click();
   await page
     .getByRole("button", { name: base.data.title + " neu", exact: true })

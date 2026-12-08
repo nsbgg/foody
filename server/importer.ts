@@ -33,6 +33,55 @@ const timeoutMessage =
 export function createRecipeFetcher(
   overrides: Partial<FetchDependencies> = {},
 ) {
+  return createPublicResourceFetcher(
+    {
+      accept: "text/html",
+      maxBytes: 2_000_000,
+      types: ["text/html", "application/xhtml+xml"],
+      wrongType: "Die Adresse liefert keine HTML-Rezeptseite.",
+      tooLarge: "Die Rezeptseite ist zu groß.",
+      decode: (bytes, url) => ({ html: bytes.toString("utf8"), url }),
+    },
+    overrides,
+  );
+}
+
+export function createRecipeImageFetcher(
+  overrides: Partial<FetchDependencies> = {},
+) {
+  return createPublicResourceFetcher(
+    {
+      accept: "image/jpeg,image/png,image/webp,image/gif,image/avif",
+      maxBytes: 5_000_000,
+      types: [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "image/gif",
+        "image/avif",
+      ],
+      wrongType: "Die Adresse liefert kein unterstütztes Rezeptbild.",
+      tooLarge: "Das Rezeptbild ist zu groß.",
+      decode: (bytes, _url, contentType) => ({
+        bytes: new Uint8Array(bytes),
+        contentType,
+      }),
+    },
+    overrides,
+  );
+}
+
+function createPublicResourceFetcher<T>(
+  policy: {
+    accept: string;
+    maxBytes: number;
+    types: string[];
+    wrongType: string;
+    tooLarge: string;
+    decode: (bytes: Buffer, url: string, contentType: string) => T;
+  },
+  overrides: Partial<FetchDependencies>,
+) {
   const dependencies: FetchDependencies = {
     resolve: (hostname) => lookup(hostname, { all: true }),
     createAgent: (options) => new Agent(options),
@@ -90,7 +139,7 @@ export function createRecipeFetcher(
               signal: controller.signal,
               headers: {
                 "User-Agent": "FoodyRecipeImporter/1.0",
-                Accept: "text/html",
+                Accept: policy.accept,
               },
             }),
           );
@@ -110,13 +159,10 @@ export function createRecipeFetcher(
             .split(";")[0]
             .trim()
             .toLowerCase();
-          if (
-            contentType !== "text/html" &&
-            contentType !== "application/xhtml+xml"
-          )
-            throw new ImportError(
-              "Die Adresse liefert keine HTML-Rezeptseite.",
-            );
+          if (!policy.types.includes(contentType))
+            throw new ImportError(policy.wrongType);
+          if (Number(response.headers.get("content-length")) > policy.maxBytes)
+            throw new ImportError(policy.tooLarge);
           if (!response.body)
             throw new ImportError("Die Rezeptseite ist leer.");
           reader = response.body.getReader();
@@ -126,15 +172,16 @@ export function createRecipeFetcher(
             const { done, value } = await withinDeadline(reader.read());
             if (done) break;
             total += value.length;
-            if (total > 2_000_000) {
-              throw new ImportError("Die Rezeptseite ist zu groß.");
+            if (total > policy.maxBytes) {
+              throw new ImportError(policy.tooLarge);
             }
             chunks.push(value);
           }
-          return {
-            html: Buffer.concat(chunks).toString("utf8"),
-            url: current.href,
-          };
+          return policy.decode(
+            Buffer.concat(chunks),
+            current.href,
+            contentType,
+          );
         } finally {
           // Do not gracefully close while an unread/hostile body holds the socket.
           // Cancellation itself may wait on the remote stream, so destroy immediately.
@@ -225,13 +272,54 @@ function parseRecipe(
       ? Number(m[1] || 0) * 1440 + Number(m[2] || 0) * 60 + Number(m[3] || 0)
       : 0;
   };
-  const image = [found.image].flat()[0];
-  const img = typeof image === "string" ? image : image?.url || "";
+  const imageCandidates: unknown[] = [found.image]
+    .flat()
+    .flatMap((image) =>
+      typeof image === "string" ? [image] : [image?.url, image?.contentUrl],
+    );
+  imageCandidates.push(fallback?.image);
+  // Prefer recipe-specific data; page previews are a fallback, never arbitrary
+  // page images (which may be logos or advertisements). No image is fetched here.
+  for (const selector of [
+    '[itemprop~="image"]',
+    'meta[property="og:image"], meta[property="og:image:url"]',
+    'meta[name="twitter:image"], meta[property="twitter:image"], meta[name="twitter:image:src"]',
+  ]) {
+    $(selector).each((_, element) => {
+      const node = $(element);
+      if (node.is('[itemprop~="image"]')) {
+        const scope = node.parents("[itemscope]").first();
+        const types = (scope.attr("itemtype") || "").split(/\s+/u);
+        if (
+          !types.some((type) =>
+            /^https?:\/\/schema\.org\/Recipe\/?$/u.test(type),
+          )
+        )
+          return;
+      }
+      imageCandidates.push(
+        node.attr("content"),
+        node.attr("src"),
+        node.attr("href"),
+      );
+    });
+  }
   let imageUrl = "";
-  try {
-    const u = new URL(img, source);
-    if (img && ["http:", "https:"].includes(u.protocol)) imageUrl = u.href;
-  } catch {}
+  for (const candidate of imageCandidates) {
+    if (typeof candidate !== "string" || !candidate.trim()) continue;
+    try {
+      const u = new URL(candidate.trim(), source);
+      if (
+        ["http:", "https:"].includes(u.protocol) &&
+        !u.username &&
+        !u.password &&
+        u.href.length <= 2000
+      ) {
+        imageUrl = u.href;
+        break;
+      }
+    } catch {}
+  }
   const ingredients = [found.recipeIngredient || []]
     .flat()
     .map((i: any) =>
@@ -260,7 +348,7 @@ function parseRecipe(
       0,
     ingredients: ingredients.length ? ingredients : fallback?.ingredients || [],
     steps: instructions.length ? instructions : fallback?.steps || [],
-    image: imageUrl || fallback?.image || "",
+    image: imageUrl,
     source,
     category:
       text([found.recipeCategory].flat()[0]) ||

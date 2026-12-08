@@ -1,0 +1,23 @@
+.select-control {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.select-control > select {
+  display: block;
+  appearance: none;
+  padding-inline-end: 44px;
+  cursor: pointer;
+}
+.select-control > select:disabled {
+  cursor: default;
+}
+.select-control > svg {
+  position: absolute;
+  inset-inline-end: 14px;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+  color: var(--muted);
+}

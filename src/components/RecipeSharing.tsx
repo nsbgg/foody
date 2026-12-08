@@ -6,7 +6,6 @@ import {
   Share2,
   Users,
   Home,
-  Clock,
   Trash2,
   BookOpen,
   ArrowLeft,
@@ -15,12 +14,21 @@ import type { RecipeRow } from "../types.ts";
 import type {
   RecipeShareContent,
   RecipeShareView,
+  RecipeShareProgress,
 } from "../../shared/recipe-sharing.ts";
-import { accountRequest, useAccount } from "../account.ts";
+import {
+  accountRequest,
+  accountRecipeOperation,
+  useAccount,
+} from "../account.ts";
 import { sync, useStore } from "../store.ts";
 import { AccountShell, AuthGate } from "./AuthGate.tsx";
-import { FoodArt } from "./FoodArt.tsx";
 import "../sharing.css";
+import { loadSharedRecipes } from "../shared-recipe-content.ts";
+import { ShareProgress } from "./ShareProgress.tsx";
+import { SharedRecipeCollection } from "./SharedRecipeCollection.tsx";
+import { Select } from "./Select.tsx";
+import { loadSharedRecipeImage } from "../shared-recipe-image.ts";
 
 const dateLabel = (value: number) =>
   new Intl.DateTimeFormat("de-DE", {
@@ -46,10 +54,12 @@ export function ShareRecipes({
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const alive = useRef(true);
+  const createController = useRef<AbortController | null>(null);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      createController.current?.abort();
     };
   }, []);
   const valid = (captured: string) =>
@@ -66,6 +76,8 @@ export function ShareRecipes({
     expiresAt: number;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [createProgress, setCreateProgress] =
+    useState<RecipeShareProgress | null>(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -76,6 +88,8 @@ export function ShareRecipes({
     setShares([]);
     setError("");
     setBusy(false);
+    setCreateProgress(null);
+    createController.current?.abort();
     if (householdId)
       void accountRequest<{ shares: RecipeShareView[] }>(base)
         .then((result) => {
@@ -102,6 +116,10 @@ export function ShareRecipes({
     setError("");
     setCreated(null);
     setCopied(false);
+    const controller = new AbortController();
+    createController.current?.abort();
+    createController.current = controller;
+    setCreateProgress({ completed: 0, total: rows.length });
     try {
       // Flush local edits so the server snapshots the displayed recipes.
       await sync();
@@ -112,15 +130,23 @@ export function ShareRecipes({
           : mode === "user"
             ? { kind: "user", email }
             : { kind: "household", householdId: targetId };
-      const result = await accountRequest<{
+      const result = await accountRecipeOperation<{
         share: RecipeShareView;
         token: string;
-      }>(base, {
-        recipeIds: rows.map((row) => row.id),
-        target,
-        expiresInDays: days,
-      });
-      if (!valid(captured)) return;
+      }>(
+        base,
+        {
+          recipeIds: rows.map((row) => row.id),
+          target,
+          expiresInDays: days,
+        },
+        (progress) => {
+          if (valid(captured) && createController.current === controller)
+            setCreateProgress(progress);
+        },
+        controller.signal,
+      );
+      if (!valid(captured) || createController.current !== controller) return;
       setCreated({
         url: `${location.origin}/share#${encodeURIComponent(result.token)}`,
         expiresAt: result.share.expiresAt,
@@ -129,13 +155,15 @@ export function ShareRecipes({
     } catch (cause) {
       if (valid(captured)) setError(errorText(cause));
     } finally {
-      if (valid(captured)) setBusy(false);
+      if (valid(captured) && createController.current === controller)
+        setBusy(false);
     }
   }
   async function revoke(id: string) {
     if (busy) return;
     const captured = scope;
     setBusy(true);
+    setCreateProgress(null);
     setError("");
     try {
       await accountRequest(
@@ -310,6 +338,12 @@ export function ShareRecipes({
                   den aktuellen Rezeptstand teilen.
                 </p>
               )}
+              {busy && createProgress && (
+                <ShareProgress
+                  label="Freigabe erstellen"
+                  progress={createProgress}
+                />
+              )}
               <button
                 className="primary"
                 disabled={!householdId || store.pending.length > 0}
@@ -441,9 +475,15 @@ export function SharedRecipesPage() {
   const [content, setContent] = useState<RecipeShareContent | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadProgress, setLoadProgress] = useState<RecipeShareProgress | null>(
+    null,
+  );
   const [login, setLogin] = useState(false);
   const [householdId, setHouseholdId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [acceptProgress, setAcceptProgress] =
+    useState<RecipeShareProgress | null>(null);
+  const acceptController = useRef<AbortController | null>(null);
   const [acceptedHouseholdId, setAcceptedHouseholdId] = useState("");
   const [attempt, setAttempt] = useState(0);
   const identity = account.user?.id || "anonymous";
@@ -464,12 +504,15 @@ export function SharedRecipesPage() {
   const accepted = !!destinationId && acceptedHouseholdId === destinationId;
   useEffect(() => {
     setHouseholdId("");
+    setAcceptProgress(null);
+    acceptController.current?.abort();
   }, [identity]);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      acceptController.current?.abort();
     };
   }, []);
   useEffect(() => {
@@ -487,7 +530,10 @@ export function SharedRecipesPage() {
     if (!account.loaded) return;
     let disposed = false;
     let requestVersion = 0;
+    let requestController: AbortController | undefined;
+    let resolving = false;
     setLoading(true);
+    setLoadProgress(null);
     setContent(null);
     setError("");
     setAcceptedHouseholdId("");
@@ -501,27 +547,23 @@ export function SharedRecipesPage() {
         setLoading(false);
         return;
       }
+      requestController?.abort();
+      const controller = new AbortController();
+      requestController = controller;
+      resolving = true;
       try {
-        const response = await fetch("/api/recipe-shares/resolve", {
-          method: "POST",
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRF-Token": account.csrfToken,
+        const result = await loadSharedRecipes(
+          token,
+          account.csrfToken,
+          controller.signal,
+          fetch,
+          (progress) => {
+            if (!disposed && version === requestVersion)
+              setLoadProgress(progress);
           },
-          body: JSON.stringify({ token }),
-          signal: AbortSignal.timeout(15000),
-          referrerPolicy: "no-referrer",
-        });
-        const result = await response.json();
+        );
         if (disposed || version !== requestVersion) return;
-        if (!response.ok)
-          throw new Error(
-            result.error ||
-              "Dieser Link ist abgelaufen, wurde widerrufen oder ist für einen anderen Account bestimmt.",
-          );
-        setContent(result as RecipeShareContent);
+        setContent(result);
         setError("");
       } catch (cause) {
         if (!disposed && version === requestVersion) {
@@ -529,18 +571,24 @@ export function SharedRecipesPage() {
           setError(errorText(cause));
         }
       } finally {
-        if (!disposed && version === requestVersion) setLoading(false);
+        if (!disposed && version === requestVersion) {
+          resolving = false;
+          setLoading(false);
+        }
       }
     }
     void resolve();
     const refresh = () => {
       if (document.visibilityState === "visible") void resolve();
     };
-    const timer = setInterval(refresh, 60000);
+    const timer = setInterval(() => {
+      if (!resolving) refresh();
+    }, 60000);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       disposed = true;
+      requestController?.abort();
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
@@ -570,13 +618,26 @@ export function SharedRecipesPage() {
     const capturedDestination = destinationId;
     setBusy(true);
     setError("");
+    const controller = new AbortController();
+    acceptController.current?.abort();
+    acceptController.current = controller;
+    setAcceptProgress({ completed: 0, total: content.recipeCount });
     try {
-      await accountRequest(
+      await accountRecipeOperation(
         `/api/recipe-shares/${encodeURIComponent(content.id)}/accept`,
         {
           token,
           householdId: capturedDestination,
         },
+        (progress) => {
+          if (
+            mounted.current &&
+            captured === identityRef.current &&
+            acceptController.current === controller
+          )
+            setAcceptProgress(progress);
+        },
+        controller.signal,
       );
       if (!mounted.current || captured !== identityRef.current) return;
       setAcceptedHouseholdId(capturedDestination);
@@ -616,7 +677,12 @@ export function SharedRecipesPage() {
             </p>
           </div>
         </div>
-        {loading && <p role="status">Rezepte werden geladen …</p>}
+        {loading && (
+          <ShareProgress label="Rezepte laden" progress={loadProgress} />
+        )}
+        <p className="sr-only" role="status">
+          {!loading && content ? `${content.recipeCount} Rezepte geladen.` : ""}
+        </p>
         {error && (
           <div role="alert" className="error">
             <p>{error}</p>
@@ -640,7 +706,7 @@ export function SharedRecipesPage() {
                 <>
                   <label>
                     In deinen Haushalt übernehmen
-                    <select
+                    <Select
                       aria-label="Empfangender Haushalt"
                       value={destinationId}
                       disabled={busy || !!content.targetHouseholdId}
@@ -655,7 +721,7 @@ export function SharedRecipesPage() {
                           {h.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                   <button
                     className="primary"
@@ -685,50 +751,22 @@ export function SharedRecipesPage() {
                 </>
               )}
             </div>
-            <div className="shared-recipe-list">
-              {content.recipes.map((recipe, index) => (
-                <article className="shared-recipe" key={index}>
-                  <FoodArt recipe={recipe} />
-                  <div className="shared-recipe-content">
-                    <span className="recipe-context">{recipe.category}</span>
-                    <h2>{recipe.title}</h2>
-                    <div className="shared-recipe-meta">
-                      <span>
-                        <Clock size={16} />
-                        {recipe.minutes} Minuten
-                      </span>
-                      <span>
-                        <Users size={16} />
-                        {recipe.servings} Portionen
-                      </span>
-                    </div>
-                    {recipe.description && <p>{recipe.description}</p>}
-                    <h3>Zutaten</h3>
-                    <ul className="ingredient-list">
-                      {recipe.ingredients.map((ingredient, item) => (
-                        <li key={item}>
-                          <span>{ingredient.name}</span>
-                          <strong>
-                            {ingredient.amount === null
-                              ? ""
-                              : new Intl.NumberFormat("de-DE").format(
-                                  ingredient.amount,
-                                )}{" "}
-                            {ingredient.unit}
-                          </strong>
-                        </li>
-                      ))}
-                    </ul>
-                    <h3>Zubereitung</h3>
-                    <ol className="recipe-steps">
-                      {recipe.steps.map((step, item) => (
-                        <li key={item}>{step}</li>
-                      ))}
-                    </ol>
-                  </div>
-                </article>
-              ))}
-            </div>
+            {busy && (
+              <ShareProgress
+                label="Rezepte übernehmen"
+                progress={acceptProgress}
+              />
+            )}
+            <p className="sr-only" role="status">
+              {accepted ? `${content.recipeCount} Rezepte übernommen.` : ""}
+            </p>
+            <SharedRecipeCollection
+              key={`${identity}:${content.id}`}
+              recipes={content.recipes}
+              loadPdfImage={(url, signal) =>
+                loadSharedRecipeImage(token, url, signal)
+              }
+            />
           </>
         )}
         <a className="share-home-link" href="/">
